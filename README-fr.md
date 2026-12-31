@@ -27,6 +27,7 @@ c/
 rust/
 ├── core/          le même cœur en Rust (no_std, crate ons-core), traduit de celui en C
 │   └── tests/     les mêmes tests sur PC
+├── linux/         la même couche plate-forme : programme ons-engine-rs (libasound via alsa-sys)
 Makefile           make test, make compare (les deux cœurs donnent les mêmes échantillons), make m4
 tools/             ons-streamgen : flux RTP vers la carte et retour, lancé sur le PC
 docs/              conception du prototype
@@ -45,7 +46,7 @@ carte est fixe (ADR-0003).
                    # cible Rust thumbv7em-none-eabihf)
     make tools     # générateur de flux pour le PC : build/ons-streamgen
 
-Sur la carte, `ons-engine-c -h` liste les options (périphérique, période, CPU et priorités,
+Sur la carte, `ons-engine-c -h` (ou `ons-engine-rs -h`, mêmes options) liste les options (périphérique, période, CPU et priorités,
 flux, matrice) ; à la fin il affiche les périodes perdues, le temps de traitement d'une
 période, la gigue de réveil du thread audio, son temps CPU et l'état de chaque flux reçu.
 Sur le PC, `ons-streamgen -d CARTE` envoie les flux et reçoit ceux que la carte renvoie.

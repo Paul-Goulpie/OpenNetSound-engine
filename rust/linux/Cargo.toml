@@ -1,0 +1,17 @@
+[package]
+name = "ons-engine-rs"
+description = "Linux platform layer of the Rust prototype of the OpenNetSound audio engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "ons-engine-rs"
+path = "src/main.rs"
+
+[dependencies]
+alsa-sys = "0.6.1"
+libc = "0.2.192"
+ons-core = { path = "../core" }
