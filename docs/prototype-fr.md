@@ -100,3 +100,34 @@ le CPU 0), pour chaque langage :
   deux langages. En 16 × 2, la même charge prend environ 50 % du CPU 1 ;
 - temps du cœur seul par période, 8 + 8 flux, matrice pleine, essais de 10 s (moyennes) :
   4 × 4, 34 µs en C et 37 µs en Rust ; 16 × 2, 103 µs en C et 115 µs en Rust.
+
+### Étape 4 : mesures sur la carte
+
+10 min par essai, 8 + 8 flux, L24, paquets de 1 ms, matrice 16 × 16 pleine, flux venant du
+PC et renvoyés vers lui ; écritures NAND comme pour l'ADR-0002 (`dd` de 4 Mio + `sync` en
+boucle). Périodes en retard après le démarrage (les premières périodes après le démarrage
+sont comptées à part : une à trois par essai, dans les deux langages).
+
+| Périodes | Charge | Langage | CPU 1 | Cœur, moyenne / 99,99 % / max | Réveil, 99,99 % / max | Réveils > 1 ms | Périodes en retard |
+|---|---|---|---|---|---|---|---|
+| 4 × 4 | repos | C | 94,1 % | 33,8 / 92 / 133 µs | 76 µs / 19,7 ms | 3 | 2 |
+| 4 × 4 | repos | Rust | 97,8 % | 37,5 / 104 / 183 µs | 86 µs / 26,2 ms | 7 | 23 |
+| 4 × 4 | NAND | C | 95,1 % | 34,2 / 96 / 167 µs | 103 µs / 2,7 ms | 17 | 1 |
+| 4 × 4 | NAND | Rust | 97,9 % | 38,1 / 89 / 189 µs | 101 µs / 2,6 ms | 17 | 7 |
+| 16 × 2 | repos | C | 48,0 % | 102,4 / 156 / 189 µs | 101 / 152 µs | 0 | **0** |
+| 16 × 2 | repos | Rust | 53,0 % | 114,5 / 190 / 265 µs | 110 / 163 µs | 0 | **0** |
+| 16 × 2 | NAND | C | 51,2 % | 106,4 / 189 / 215 µs | 139 / 212 µs | 0 | **0** |
+| 16 × 2 | NAND | Rust | 56,5 % | 118,3 / 215 / 269 µs | 129 / 209 µs | 0 | **0** |
+
+- le réseau a tout porté : environ 4,8 millions de paquets dans chaque sens par essai, les
+  flux renvoyés arrivent au PC sans perte (sauf 2 paquets par flux lors d'une période en
+  retard, 4 × 4, C, écritures NAND) ; la carte jette quelques dizaines à quelques centaines
+  de datagrammes par essai, sa file de réception pleine pendant le blocage du démarrage ;
+- **4 × 4 est saturé dans les deux langages** : 94 à 98 % du CPU 1, périodes en retard et
+  réveils de plusieurs millisecondes ; il ne tient pas cette charge, quel que soit le
+  langage ;
+- **16 × 2 la tient dans les deux langages**, sans aucune période en retard, au repos comme
+  sous écritures NAND, avec la moitié du CPU 1 ;
+- **le cœur Rust coûte environ 11 % de plus que le C** (114,5 contre 102,4 µs par période
+  16 × 2, 5 points de CPU 1), avec des queues plus longues (max 269 contre 215 µs) ; la gigue
+  de réveil est la même, elle tient à la plate-forme.

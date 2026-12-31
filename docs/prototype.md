@@ -98,3 +98,33 @@ CPU 0), for each language:
   16 × 2 the same load takes about 50 % of CPU 1;
 - time of the core alone per period, 8 + 8 streams, full matrix, 10 s runs (means): 4 × 4,
   34 µs in C and 37 µs in Rust; 16 × 2, 103 µs in C and 115 µs in Rust.
+
+### Step 4: measurements on the board
+
+10 min per run, 8 + 8 streams, L24, 1 ms packets, full 16 × 16 matrix, streams from the
+computer and back to it; NAND writes as in ADR-0002 (`dd` of 4 MiB + `sync` in a loop).
+Late periods after the start (the first periods after the start are counted apart: one
+to three in every run, in both languages).
+
+| Periods | Load | Language | CPU 1 | Core, mean / 99.99 % / max | Wakeup, 99.99 % / max | Wakeups > 1 ms | Late periods |
+|---|---|---|---|---|---|---|---|
+| 4 × 4 | rest | C | 94.1 % | 33.8 / 92 / 133 µs | 76 µs / 19.7 ms | 3 | 2 |
+| 4 × 4 | rest | Rust | 97.8 % | 37.5 / 104 / 183 µs | 86 µs / 26.2 ms | 7 | 23 |
+| 4 × 4 | NAND | C | 95.1 % | 34.2 / 96 / 167 µs | 103 µs / 2.7 ms | 17 | 1 |
+| 4 × 4 | NAND | Rust | 97.9 % | 38.1 / 89 / 189 µs | 101 µs / 2.6 ms | 17 | 7 |
+| 16 × 2 | rest | C | 48.0 % | 102.4 / 156 / 189 µs | 101 / 152 µs | 0 | **0** |
+| 16 × 2 | rest | Rust | 53.0 % | 114.5 / 190 / 265 µs | 110 / 163 µs | 0 | **0** |
+| 16 × 2 | NAND | C | 51.2 % | 106.4 / 189 / 215 µs | 139 / 212 µs | 0 | **0** |
+| 16 × 2 | NAND | Rust | 56.5 % | 118.3 / 215 / 269 µs | 129 / 209 µs | 0 | **0** |
+
+- the network carried everything: about 4.8 million packets each way per run, the streams
+  sent back reach the computer without loss (but 2 packets per stream at a late period,
+  4 × 4, C, NAND writes); the board drops a few tens to a few hundreds of datagrams per
+  run, its receive queue full during the blocking at the start;
+- **4 × 4 is saturated in both languages**: 94 to 98 % of CPU 1, late periods and wakeups
+  of several milliseconds; it cannot carry this load, whatever the language;
+- **16 × 2 carries it in both languages**, without any late period, at rest as under NAND
+  writes, with half of CPU 1;
+- **the Rust core costs about 11 % more than the C one** (114.5 against 102.4 µs per
+  16 × 2 period, 5 points of CPU 1), with longer tails (max 269 against 215 µs); the
+  wakeup jitter is the same, it belongs to the platform.
