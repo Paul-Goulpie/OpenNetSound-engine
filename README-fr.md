@@ -1,0 +1,43 @@
+# Moteur audio OpenNetSound
+
+*[English version](README.md)*
+
+Moteur audio temps réel d'OpenNetSound : il échange l'audio de la carte (ALSA) avec des
+flux RTP sur le réseau, à travers une matrice de gains, avec une latence d'environ 1 ms
+([ADR-0002](https://github.com/Paul-Goulpie/OpenNetSound-yocto/blob/wrynose/docs/adr/0002-latency-budget-and-audio-engine-fr.md)).
+
+Ce dépôt contient pour l'instant le **prototype** qui choisit son langage : le même cœur
+temps réel écrit en C et en Rust, lancé par la même couche plate-forme et mesuré sur la
+carte. Voir [docs/prototype-fr.md](docs/prototype-fr.md).
+
+## Organisation
+
+```
+c/
+├── core/          cœur temps réel, C11, sans dépendance à l'OS (portable sur le Cortex-M4)
+│   ├── rtp.c      lecture et construction RTP, L16 et L24
+│   ├── jitter_buffer.c   jitter buffer et récupération d'horloge (dérive en ppm)
+│   ├── asrc.c     rééchantillonneur des flux reçus, cubique, piloté par la dérive
+│   ├── matrix.c   matrice de gains
+│   ├── spsc.h     file sans verrou entre les threads réseau et audio
+│   └── engine.c   une période : capture, flux reçus, matrice, lecture, flux envoyés
+├── tests/         tests et simulation sur PC (dérive d'horloge, gigue, pertes, réordonnancement, coupures)
+└── Makefile       make test, make m4 (compilation du cœur pour le Cortex-M4)
+rust/              le même cœur en Rust (no_std), à venir
+docs/              conception du prototype
+```
+
+Le parseur RTP et le jitter buffer viennent des projets STM32 d'émetteur et de récepteur RTP
+du même auteur, adaptés : échantillons sur 32 bits (L16 et L24), et la dérive retrouvée pilote
+un rééchantillonneur au lieu de la période d'un timer de DAC, puisque l'horloge audio de la
+carte est fixe (ADR-0003).
+
+## Utilisation
+
+    cd c
+    make test      # tests sur PC
+    make m4        # compile le cœur pour le Cortex-M4 (arm-none-eabi-gcc)
+
+## Licence
+
+MIT, voir [COPYING.MIT](COPYING.MIT).

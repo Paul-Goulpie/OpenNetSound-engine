@@ -1,0 +1,43 @@
+# OpenNetSound audio engine
+
+*[Version française](README-fr.md)*
+
+Real-time audio engine of OpenNetSound: it exchanges the audio of the board (ALSA) with
+RTP streams over the network, through a gain matrix, with a latency of about 1 ms
+([ADR-0002](https://github.com/Paul-Goulpie/OpenNetSound-yocto/blob/wrynose/docs/adr/0002-latency-budget-and-audio-engine.md)).
+
+This repository holds for now the **prototype** that chooses its language: the same
+real-time core written in C and in Rust, run by the same platform layer and measured on
+the board. See [docs/prototype.md](docs/prototype.md).
+
+## Layout
+
+```
+c/
+├── core/          real-time core, C11, no OS dependency (portable to the Cortex-M4)
+│   ├── rtp.c      RTP parsing and building, L16 and L24
+│   ├── jitter_buffer.c   jitter buffer and clock recovery (drift in ppm)
+│   ├── asrc.c     resampler of the received streams, cubic, driven by the drift
+│   ├── matrix.c   gain matrix
+│   ├── spsc.h     lock-free queue between the network and audio threads
+│   └── engine.c   one period: capture, received streams, matrix, playback, sent streams
+├── tests/         host tests and simulation (clock drift, jitter, loss, reordering, stalls)
+└── Makefile       make test, make m4 (Cortex-M4 build of the core)
+rust/              the same core in Rust (no_std), to come
+docs/              design of the prototype
+```
+
+The RTP parser and the jitter buffer come from the STM32 RTP receiver and sender projects
+of the same author, adapted: 32-bit samples (L16 and L24), and the recovered drift drives a
+resampler instead of the period of a DAC timer, since the audio clock of the board is fixed
+(ADR-0003).
+
+## Usage
+
+    cd c
+    make test      # host tests
+    make m4        # compile the core for the Cortex-M4 (arm-none-eabi-gcc)
+
+## License
+
+MIT, see [COPYING.MIT](COPYING.MIT).
