@@ -3,6 +3,7 @@
 # C prototype of the OpenNetSound audio engine.
 #
 #   make test    build and run the host tests of the real-time core
+#   make engine  build the Linux program ons-engine-c (ALSA, sockets, threads)
 #   make m4      compile the real-time core for the Cortex-M4 (arm-none-eabi-gcc)
 #   make clean
 
@@ -11,6 +12,8 @@ CFLAGS  ?= -O2 -g
 CFLAGS  += -std=c11 -Wall -Wextra -Wshadow -Wconversion -Wno-sign-conversion -Icore
 LDLIBS  += -lm
 BUILD   ?= build
+# Platform code: sockets and time counters, conversion warnings are noise there
+PLATFORM_CFLAGS = $(filter-out -Wconversion -Wno-sign-conversion,$(CFLAGS))
 
 CORE_SRC := core/rtp.c core/jitter_buffer.c core/asrc.c core/matrix.c core/engine.c
 CORE_HDR := $(wildcard core/*.h)
@@ -19,9 +22,15 @@ M4_CC     ?= arm-none-eabi-gcc
 M4_CFLAGS := -std=c11 -O2 -mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard \
              -ffreestanding -fsingle-precision-constant -Wall -Wextra -Wdouble-promotion -Icore
 
-.PHONY: all test m4 clean
+.PHONY: all test engine m4 clean
 
-all: test
+all: test engine
+
+$(BUILD)/ons-engine-c: linux/main.c $(CORE_SRC) $(CORE_HDR)
+	@mkdir -p $(BUILD)
+	$(CC) $(PLATFORM_CFLAGS) $(LDFLAGS) -o $@ linux/main.c $(CORE_SRC) -lasound -lpthread $(LDLIBS)
+
+engine: $(BUILD)/ons-engine-c
 
 $(BUILD)/test_core: tests/test_core.c $(CORE_SRC) $(CORE_HDR)
 	@mkdir -p $(BUILD)

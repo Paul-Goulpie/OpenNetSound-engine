@@ -22,11 +22,13 @@ c/
 │   ├── spsc.h     file sans verrou entre les threads réseau et audio
 │   └── engine.c   une période : capture, flux reçus, matrice, lecture, flux envoyés
 ├── tests/         tests et simulation sur PC (dérive d'horloge, gigue, pertes, réordonnancement, coupures)
-└── Makefile       make test, make m4 (compilation du cœur pour le Cortex-M4)
+├── linux/         couche plate-forme : programme ons-engine-c (ALSA, UDP, threads, mesures)
+└── Makefile       make test, make engine, make m4 (compilation du cœur pour le Cortex-M4)
 rust/
 ├── core/          le même cœur en Rust (no_std, crate ons-core), traduit de celui en C
 │   └── tests/     les mêmes tests sur PC
 Makefile           make test, make compare (les deux cœurs donnent les mêmes échantillons), make m4
+tools/             ons-streamgen : flux RTP vers la carte et retour, lancé sur le PC
 docs/              conception du prototype
 ```
 
@@ -41,6 +43,12 @@ carte est fixe (ADR-0003).
     make compare   # vérifie que les cœurs C et Rust calculent exactement les mêmes échantillons
     make m4        # compile les deux cœurs pour le Cortex-M4 (arm-none-eabi-gcc,
                    # cible Rust thumbv7em-none-eabihf)
+    make tools     # générateur de flux pour le PC : build/ons-streamgen
+
+Sur la carte, `ons-engine-c -h` liste les options (périphérique, période, CPU et priorités,
+flux, matrice) ; à la fin il affiche les périodes perdues, le temps de traitement d'une
+période, la gigue de réveil du thread audio, son temps CPU et l'état de chaque flux reçu.
+Sur le PC, `ons-streamgen -d CARTE` envoie les flux et reçoit ceux que la carte renvoie.
 
 ## Licence
 

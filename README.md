@@ -22,11 +22,13 @@ c/
 │   ├── spsc.h     lock-free queue between the network and audio threads
 │   └── engine.c   one period: capture, received streams, matrix, playback, sent streams
 ├── tests/         host tests and simulation (clock drift, jitter, loss, reordering, stalls)
-└── Makefile       make test, make m4 (Cortex-M4 build of the core)
+├── linux/         platform layer: program ons-engine-c (ALSA, UDP, threads, measurements)
+└── Makefile       make test, make engine, make m4 (Cortex-M4 build of the core)
 rust/
 ├── core/          the same core in Rust (no_std, crate ons-core), translated from the C one
 │   └── tests/     the same host tests
 Makefile           make test, make compare (both cores give the same samples), make m4
+tools/             ons-streamgen: RTP streams to the board and back, run on the computer
 docs/              design of the prototype
 ```
 
@@ -41,6 +43,13 @@ resampler instead of the period of a DAC timer, since the audio clock of the boa
     make compare   # check that the C and Rust cores compute exactly the same samples
     make m4        # build both cores for the Cortex-M4 (arm-none-eabi-gcc,
                    # rust target thumbv7em-none-eabihf)
+    make tools     # stream generator for the computer: build/ons-streamgen
+
+On the board, `ons-engine-c -h` lists the options (device, period, CPUs and priorities,
+streams, matrix); at the end it prints the lost periods, the processing time of a period,
+the wakeup jitter of the audio thread, its CPU time and the state of each received stream.
+On the computer, `ons-streamgen -d BOARD` sends the streams and receives the ones the board
+sends back.
 
 ## License
 

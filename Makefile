@@ -3,11 +3,12 @@
 #   make test      host tests of both cores
 #   make compare   check that the C and Rust cores compute the same samples
 #   make m4        build both cores for the Cortex-M4
+#   make tools     build the stream generator for the computer (build/ons-streamgen)
 #   make clean
 
 BUILD := build
 
-.PHONY: test compare m4 clean
+.PHONY: test compare m4 tools clean
 
 test:
 	$(MAKE) -C c test
@@ -23,6 +24,12 @@ compare:
 	diff -u $(BUILD)/checksum-c.txt $(BUILD)/checksum-rust.txt
 	@echo "C and Rust cores: same outputs ($$(wc -l < $(BUILD)/checksum-c.txt) checksums)"
 
+tools: $(BUILD)/ons-streamgen
+
+$(BUILD)/ons-streamgen: tools/ons-streamgen.c c/core/rtp.c c/core/rtp.h
+	@mkdir -p $(BUILD)
+	$(CC) -O2 -g -std=c11 -Wall -Wextra -Ic/core -o $@ tools/ons-streamgen.c c/core/rtp.c -lm -lpthread
+
 m4:
 	$(MAKE) -C c m4
 	cd rust && cargo build --release -p ons-core --target thumbv7em-none-eabihf
@@ -30,4 +37,4 @@ m4:
 clean:
 	$(MAKE) -C c clean
 	cd rust && cargo clean
-	rm -f $(BUILD)/checksum-c.txt $(BUILD)/checksum-rust.txt
+	rm -f $(BUILD)/checksum-c.txt $(BUILD)/checksum-rust.txt $(BUILD)/ons-streamgen
