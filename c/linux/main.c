@@ -38,6 +38,7 @@
 #include "spsc.h"
 
 #define START_PERIODS 1000u /* not measured: the streams settle */
+#define SEND_BATCH    64u   /* packets per sendmmsg() */
 #define HIST_US       1000u /* histograms in µs, last bucket: beyond */
 
 struct options {
@@ -77,7 +78,8 @@ static void usage(FILE *f)
 		"  -a CPU       CPU of the audio thread (default 1)\n"
 		"  -P PRIORITY  SCHED_FIFO priority of the audio thread (default 80)\n"
 		"  -A CPU       CPU of the network thread (default 0)\n"
-		"  -Q PRIORITY  SCHED_FIFO priority of the network thread (default 70)\n"
+		"  -Q PRIORITY  SCHED_FIFO priority of the network thread, below the\n"
+		"               interrupt threads of the network driver (default 40)\n"
 		"  -i STREAMS   received streams, UDP ports PORT.. (default 8)\n"
 		"  -o STREAMS   sent streams, to HOST ports DPORT.. (default 8)\n"
 		"  -u PORT      first port of the received streams (default 5004)\n"
@@ -167,17 +169,32 @@ struct net {
 	struct sockaddr_in dest[ENGINE_MAX_TX];
 };
 
+/* All the queued packets, in as few system calls as possible */
 static void send_pending(struct net *n)
 {
-	const spsc_slot_t *s;
+	struct mmsghdr msg[SEND_BATCH];
+	struct iovec iov[SEND_BATCH];
+	uint32_t count, k;
 
-	while ((s = spsc_peek(&txq))) {
-		if (sendto(n->tx_sock, s->data, s->len, 0, (const struct sockaddr *)&n->dest[s->stream],
-			   sizeof(n->dest[0])) == s->len)
-			atomic_fetch_add_explicit(&tx_sent, 1, memory_order_relaxed);
-		else
-			atomic_fetch_add_explicit(&tx_errors, 1, memory_order_relaxed);
-		spsc_release(&txq);
+	while ((count = spsc_available(&txq))) {
+		int done;
+
+		if (count > SEND_BATCH)
+			count = SEND_BATCH;
+		for (k = 0; k < count; k++) {
+			const spsc_slot_t *s = spsc_at(&txq, k);
+
+			iov[k] = (struct iovec){ .iov_base = (void *)s->data, .iov_len = s->len };
+			msg[k].msg_hdr = (struct msghdr){ .msg_name = &n->dest[s->stream],
+							  .msg_namelen = sizeof(n->dest[0]),
+							  .msg_iov = &iov[k], .msg_iovlen = 1 };
+		}
+		done = sendmmsg(n->tx_sock, msg, count, 0);
+		if (done < 0)
+			done = 0;
+		atomic_fetch_add_explicit(&tx_sent, done, memory_order_relaxed);
+		atomic_fetch_add_explicit(&tx_errors, count - done, memory_order_relaxed);
+		spsc_release_n(&txq, count);
 	}
 }
 
@@ -402,7 +419,7 @@ int main(int argc, char **argv)
 {
 	struct options opt = {
 		.device = "hw:0,0", .rate = 48000, .channels = 8, .period = 4, .periods = 4,
-		.seconds = 60, .audio_cpu = 1, .audio_prio = 80, .net_cpu = 0, .net_prio = 70,
+		.seconds = 60, .audio_cpu = 1, .audio_prio = 80, .net_cpu = 0, .net_prio = 40,
 		.rx = 8, .tx = 8, .packet = 12, .latency = 96, .bytes = 3,
 		.port = 5004, .dest_port = 6004, .full = 1,
 	};
@@ -494,7 +511,7 @@ int main(int argc, char **argv)
 
 	while (!atomic_load(&stop)) {
 		snd_pcm_sframes_t n = snd_pcm_readi(capt, in, opt.period);
-		unsigned long long wake = now_ns(CLOCK_MONOTONIC);
+		unsigned long long wake = now_ns(CLOCK_MONOTONIC), core;
 		const spsc_slot_t *s;
 		long lost;
 
@@ -525,6 +542,7 @@ int main(int argc, char **argv)
 			prev_wake = 0;
 		}
 
+		core = now_ns(CLOCK_MONOTONIC);
 		while ((s = spsc_peek(&rxq))) {
 			engine_receive(&engine, s->stream, s->data, s->len);
 			spsc_release(&rxq);
@@ -539,7 +557,7 @@ int main(int argc, char **argv)
 				tx_full++;
 		}
 		if (periods >= START_PERIODS)
-			hist_add(&process, now_ns(CLOCK_MONOTONIC) - wake);
+			hist_add(&process, now_ns(CLOCK_MONOTONIC) - core);
 
 		n = snd_pcm_writei(play, out, opt.period);
 		if (n != (snd_pcm_sframes_t)opt.period)

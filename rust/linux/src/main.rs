@@ -19,14 +19,15 @@ use ons_core::jitter_buffer::Store;
 use ons_core::spsc::{Consumer, MTU, Producer, Spsc};
 use pcm::Pcm;
 use std::io::ErrorKind;
-use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
+use std::net::{Ipv4Addr, UdpSocket};
 use std::os::fd::AsRawFd;
 use std::process::exit;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
-use std::{mem, thread};
+use std::{mem, ptr, thread};
 
 const START_PERIODS: u64 = 1000; // not measured: the streams settle
 const HIST_US: usize = 1000; // histograms in µs, last bucket: beyond
+const SEND_BATCH: usize = 64; // packets per sendmmsg()
 
 #[derive(Clone)]
 struct Options {
@@ -66,7 +67,8 @@ const USAGE: &str = "usage: ons-engine-rs [options]
   -a CPU       CPU of the audio thread (default 1)
   -P PRIORITY  SCHED_FIFO priority of the audio thread (default 80)
   -A CPU       CPU of the network thread (default 0)
-  -Q PRIORITY  SCHED_FIFO priority of the network thread (default 70)
+  -Q PRIORITY  SCHED_FIFO priority of the network thread, below the
+               interrupt threads of the network driver (default 40)
   -i STREAMS   received streams, UDP ports PORT.. (default 8)
   -o STREAMS   sent streams, to HOST ports DPORT.. (default 8)
   -u PORT      first port of the received streams (default 5004)
@@ -95,7 +97,7 @@ fn parse_options() -> Options {
         audio_cpu: 1,
         audio_prio: 80,
         net_cpu: 0,
-        net_prio: 70,
+        net_prio: 40,
         rx: 8,
         tx: 8,
         packet: 12,
@@ -243,7 +245,7 @@ struct Net {
     wake_fd: i32,
     tx_sock: UdpSocket,
     rx_sock: Vec<UdpSocket>,
-    dest: Vec<SocketAddrV4>,
+    dest: Vec<libc::sockaddr_in>,
 }
 
 impl Net {
@@ -273,17 +275,42 @@ impl Net {
             add(s.as_raw_fd(), u64::from(i))?;
             rx_sock.push(s);
         }
-        let dest = (0..o.tx as u16).map(|i| SocketAddrV4::new(o.dest, o.dest_port + i)).collect();
+        let dest = (0..o.tx as u16)
+            .map(|i| libc::sockaddr_in {
+                sin_family: libc::AF_INET as libc::sa_family_t,
+                sin_port: (o.dest_port + i).to_be(),
+                sin_addr: libc::in_addr { s_addr: u32::from(o.dest).to_be() },
+                sin_zero: [0; 8],
+            })
+            .collect();
         Ok(Net { epoll, wake_fd, tx_sock: UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?, rx_sock, dest })
     }
 
+    /// All the queued packets, in as few system calls as possible
     fn send_pending(&self, txq: &mut Consumer) {
-        while let Some(s) = txq.peek() {
-            match self.tx_sock.send_to(s.bytes(), self.dest[usize::from(s.stream)]) {
-                Ok(n) if n == usize::from(s.len) => TX_SENT.fetch_add(1, Relaxed),
-                _ => TX_ERRORS.fetch_add(1, Relaxed),
-            };
-            txq.release();
+        // SAFETY: plain data, all fields set below before use
+        let mut msg: [libc::mmsghdr; SEND_BATCH] = unsafe { mem::zeroed() };
+        let mut iov = [libc::iovec { iov_base: ptr::null_mut(), iov_len: 0 }; SEND_BATCH];
+        loop {
+            let count = (txq.available() as usize).min(SEND_BATCH);
+            if count == 0 {
+                return;
+            }
+            for k in 0..count {
+                let s = txq.at(k as u32);
+                iov[k] = libc::iovec { iov_base: s.data.as_ptr() as *mut _, iov_len: usize::from(s.len) };
+                msg[k].msg_hdr.msg_name = (&raw const self.dest[usize::from(s.stream)]) as *mut _;
+                msg[k].msg_hdr.msg_namelen = mem::size_of::<libc::sockaddr_in>() as u32;
+                msg[k].msg_hdr.msg_iov = &raw mut iov[k];
+                msg[k].msg_hdr.msg_iovlen = 1;
+            }
+            // SAFETY: the messages point to the queued slots, not released
+            // before the call returns, and to the destination addresses
+            let done = unsafe { libc::sendmmsg(self.tx_sock.as_raw_fd(), msg.as_mut_ptr(), count as u32, 0) };
+            let done = done.max(0) as u64;
+            TX_SENT.fetch_add(done, Relaxed);
+            TX_ERRORS.fetch_add(count as u64 - done, Relaxed);
+            txq.release_n(count as u32);
         }
     }
 
@@ -488,6 +515,7 @@ fn main() {
             prev_wake = 0;
         }
 
+        let core = now_ns(libc::CLOCK_MONOTONIC);
         while let Some(s) = rx_pop.peek() {
             e.receive(usize::from(s.stream), s.bytes());
             rx_pop.release();
@@ -512,7 +540,7 @@ fn main() {
             }
         }
         if periods >= START_PERIODS {
-            process.add(now_ns(libc::CLOCK_MONOTONIC) - wake);
+            process.add(now_ns(libc::CLOCK_MONOTONIC) - core);
         }
 
         match play.writei(&out) {

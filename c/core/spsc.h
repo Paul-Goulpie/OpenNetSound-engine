@@ -56,6 +56,27 @@ static inline const spsc_slot_t *spsc_peek(spsc_t *q)
     return head != tail ? &q->slot[tail & (SPSC_SLOTS - 1u)] : (const spsc_slot_t *)0;
 }
 
+/* Consumer: number of published slots */
+static inline uint32_t spsc_available(spsc_t *q)
+{
+    uint32_t tail = atomic_load_explicit(&q->tail, memory_order_relaxed);
+    return atomic_load_explicit(&q->head, memory_order_acquire) - tail;
+}
+
+/* Consumer: published slot k, k < spsc_available() */
+static inline const spsc_slot_t *spsc_at(spsc_t *q, uint32_t k)
+{
+    uint32_t tail = atomic_load_explicit(&q->tail, memory_order_relaxed);
+    return &q->slot[(tail + k) & (SPSC_SLOTS - 1u)];
+}
+
+/* Consumer: give back the n oldest slots */
+static inline void spsc_release_n(spsc_t *q, uint32_t n)
+{
+    uint32_t tail = atomic_load_explicit(&q->tail, memory_order_relaxed);
+    atomic_store_explicit(&q->tail, tail + n, memory_order_release);
+}
+
 /* Consumer: give back the slot given by spsc_peek() */
 static inline void spsc_release(spsc_t *q)
 {

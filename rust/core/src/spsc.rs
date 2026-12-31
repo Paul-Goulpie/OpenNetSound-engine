@@ -96,6 +96,28 @@ impl Consumer<'_> {
         }
     }
 
+    /// Number of published slots
+    pub fn available(&self) -> u32 {
+        let q = self.0;
+        let tail = q.tail.load(Ordering::Relaxed);
+        q.head.load(Ordering::Acquire).wrapping_sub(tail)
+    }
+
+    /// Published slot k, k < available()
+    pub fn at(&self, k: u32) -> &Slot {
+        let q = self.0;
+        let tail = q.tail.load(Ordering::Relaxed);
+        // SAFETY: published, the producer does not write it before release_n()
+        unsafe { &*q.slot[(tail.wrapping_add(k) & (SLOTS - 1)) as usize].get() }
+    }
+
+    /// Give back the n oldest slots
+    pub fn release_n(&mut self, n: u32) {
+        let q = self.0;
+        let tail = q.tail.load(Ordering::Relaxed);
+        q.tail.store(tail.wrapping_add(n), Ordering::Release);
+    }
+
     /// Give back the slot given by peek()
     pub fn release(&mut self) {
         let q = self.0;
