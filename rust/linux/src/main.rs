@@ -479,7 +479,7 @@ fn main() {
 
     let mut process = Box::new(Hist::new());
     let mut wakeup = Box::new(Hist::new());
-    let (mut periods, mut late_events, mut late_periods, mut xruns) = (0u64, 0u64, 0u64, 0u64);
+    let (mut periods, mut late_events, mut late_periods, mut xruns, mut start_late) = (0u64, 0u64, 0u64, 0u64, 0u64);
     let (mut received, mut prev_wake, mut tx_full) = (0u64, 0u64, 0u64);
     let period_ns = u64::from(o.period) * 1_000_000_000 / u64::from(o.rate);
     let period = o.period as usize;
@@ -509,7 +509,10 @@ fn main() {
         prev_wake = wake;
 
         let lost = catch_up(&play, &capt, &o, &mut inp).unwrap_or_else(|err| fail("catch up", err));
-        if lost != 0 {
+        if lost != 0 && periods < START_PERIODS {
+            start_late += 1;
+            prev_wake = 0;
+        } else if lost != 0 {
             late_events += 1;
             late_periods += lost;
             prev_wake = 0;
@@ -571,7 +574,8 @@ fn main() {
         if o.full { "full" } else { "diagonal" }
     );
     println!(
-        "periods    {periods} in {:.1} s, late {late_events} times, {late_periods} periods lost, {xruns} xruns",
+        "periods    {periods} in {:.1} s, late {late_events} times, {late_periods} periods lost, {xruns} xruns; \
+         late at the start {start_late}",
         (t_end - t_start) as f64 / 1e9
     );
     println!("cpu        audio thread {:.1} %", 100.0 * (cpu_end - cpu_start) as f64 / (t_end - t_start) as f64);

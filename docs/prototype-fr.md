@@ -38,9 +38,10 @@ Chaque langage reçoit ensuite sa couche plate-forme, écrite de la même façon
 Sur la carte, avec les réglages de l'image (PREEMPT_RT, CPU 1 isolé, interruptions audio sur
 le CPU 0), pour chaque langage :
 
-- charge du cœur : 8 flux reçus et 8 flux envoyés, L24, paquets de 250 µs, matrice 16 × 16
-  pleine ; flux venant d'un ordinateur (sa propre horloge : la récupération de dérive
-  travaille) et renvoyés vers lui ;
+- charge du cœur : 8 flux reçus et 8 flux envoyés, L24, paquets de 1 ms (les paquets de
+  250 µs prévus : voir l'étape 3), matrice 16 × 16 pleine ; flux venant d'un ordinateur (sa
+  propre horloge : la récupération de dérive travaille) et renvoyés vers lui ;
+- périodes de 4 frames × 4 (le choix de l'ADR-0002) et 16 × 2 (4 fois moins d'appels ALSA) ;
 - 10 min au repos et 10 min sous écritures NAND, comme les mesures de l'ADR-0002 ;
 - résultats : xruns et périodes perdues, temps CPU 1 (total et par période, distribution
   du temps de traitement), gigue de réveil du thread audio, taille du binaire.
@@ -50,7 +51,7 @@ le CPU 0), pour chaque langage :
 1. Cœur temps réel en C et ses tests sur PC (fait).
 2. Le même cœur en Rust, les mêmes tests (fait).
 3. Couches plate-forme (ALSA, sockets, threads) dans les deux langages, recettes Yocto, un
-   générateur de flux sur l'ordinateur.
+   générateur de flux sur l'ordinateur (fait).
 4. Mesures sur la carte, choix, décision dans l'ADR-0002.
 
 ## Résultats
@@ -77,3 +78,25 @@ le CPU 0), pour chaque langage :
   deux algorithmes ;
 - compilation pour le Cortex-M4 (`thumbv7em-none-eabihf`) : environ 8 Kio de code, contre
   6 Kio pour le C (`libm` compris).
+
+### Étape 3 : couches plate-forme, premiers essais sur la carte
+
+- `ons-engine-c` et `ons-engine-rs` (recettes dans meta-opennetsound, `recipes-test`), mêmes
+  threads, mêmes options, même rapport ; les deux appellent libasound de la même façon
+  (alsa-sys côté Rust). Binaires strippés : 26 Kio en C, 302 Kio en Rust (bibliothèque
+  standard liée statiquement) ;
+- `ons-streamgen` sur le PC envoie les flux et vérifie ceux qui reviennent ;
+- sous PREEMPT_RT, la réception du pilote réseau tourne dans ses threads d'interruption
+  (`SCHED_FIFO` 50) : le thread réseau doit rester en dessous (40 par défaut), au-dessus il
+  affame la réception ;
+- **le CPU 0 ne tient pas 8 + 8 flux en paquets de 250 µs** (64 000 paquets/s) : environ
+  21 000 paquets/s envoyés au plus, et la réception seule le sature (datagrammes jetés par
+  le noyau). En paquets de 1 ms (16 000 paquets/s, le défaut AES67), rien n'est perdu ; la
+  charge du cœur par échantillon est la même, la comparaison se fait donc en paquets de
+  1 ms. La réception par lots (une socket, `recvmmsg`) est laissée à `onsd` ;
+- **en 4 × 4, la plate-forme prend l'essentiel du CPU 1** : sans aucun flux, le thread audio
+  en occupe déjà 73 % (trois appels ALSA toutes les 83 µs). Avec 8 + 8 flux et la matrice
+  pleine, il atteint 95 à 98 %, avec quelques périodes en retard toutes les 10 s, dans les
+  deux langages. En 16 × 2, la même charge prend environ 50 % du CPU 1 ;
+- temps du cœur seul par période, 8 + 8 flux, matrice pleine, essais de 10 s (moyennes) :
+  4 × 4, 34 µs en C et 37 µs en Rust ; 16 × 2, 103 µs en C et 115 µs en Rust.

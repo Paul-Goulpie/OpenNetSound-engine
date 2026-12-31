@@ -428,7 +428,7 @@ int main(int argc, char **argv)
 	pthread_t net_thread;
 	snd_pcm_t *play, *capt;
 	int32_t *in, *out, *silence;
-	unsigned long long periods = 0, late_events = 0, late_periods = 0, xruns = 0;
+	unsigned long long periods = 0, late_events = 0, late_periods = 0, xruns = 0, start_late = 0;
 	unsigned long long received = 0, t_start, t_end, cpu_start, cpu_end, prev_wake = 0;
 	unsigned long long period_ns, deadline_ns = 0;
 	unsigned i;
@@ -536,7 +536,10 @@ int main(int argc, char **argv)
 		lost = catch_up(play, capt, &opt, in);
 		if (lost < 0)
 			return fail("catch up", (int)lost);
-		if (lost) {
+		if (lost && periods < START_PERIODS) {
+			start_late++;
+			prev_wake = 0;
+		} else if (lost) {
 			late_events++;
 			late_periods += lost;
 			prev_wake = 0;
@@ -576,8 +579,9 @@ int main(int argc, char **argv)
 	printf("ons-engine-c: %u Hz, %u channels, period %u x %u, %u received and %u sent "
 	       "streams, %s matrix\n", opt.rate, opt.channels, opt.period, opt.periods,
 	       opt.rx, opt.tx, opt.full ? "full" : "diagonal");
-	printf("periods    %llu in %.1f s, late %llu times, %llu periods lost, %llu xruns\n",
-	       periods, (t_end - t_start) / 1e9, late_events, late_periods, xruns);
+	printf("periods    %llu in %.1f s, late %llu times, %llu periods lost, %llu xruns; "
+	       "late at the start %llu\n", periods, (t_end - t_start) / 1e9, late_events,
+	       late_periods, xruns, start_late);
 	printf("cpu        audio thread %.1f %%\n", 100.0 * (cpu_end - cpu_start) / (t_end - t_start));
 	hist_print("process", &process);
 	hist_print("wakeup", &wakeup);

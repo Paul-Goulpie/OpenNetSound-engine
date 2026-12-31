@@ -39,9 +39,10 @@ Each language then gets its platform layer, written the same way:
 On the board, with the image tuning (PREEMPT_RT, CPU 1 isolated, audio interrupts on
 CPU 0), for each language:
 
-- load of the core: 8 received streams and 8 sent streams, L24, 250 µs packets, full
-  16 × 16 matrix; streams from a computer (its own clock: the drift recovery works) and
-  back to it;
+- load of the core: 8 received streams and 8 sent streams, L24, 1 ms packets (250 µs
+  packets were planned: see step 3), full 16 × 16 matrix; streams from a computer (its
+  own clock: the drift recovery works) and back to it;
+- periods of 4 frames × 4 (the choice of ADR-0002) and 16 × 2 (4 times fewer ALSA calls);
 - 10 min at rest and 10 min under NAND writes, like the measurements of ADR-0002;
 - results: xruns and lost periods, CPU 1 time (total and per period, distribution of the
   processing time), wakeup jitter of the audio thread, size of the binary.
@@ -51,7 +52,7 @@ CPU 0), for each language:
 1. Real-time core in C and its host tests (done).
 2. The same core in Rust, the same tests (done).
 3. Platform layers (ALSA, sockets, threads) in both languages, Yocto recipes, a stream
-   generator on the computer.
+   generator on the computer (done).
 4. Measurements on the board, choice, decision in ADR-0002.
 
 ## Results
@@ -75,3 +76,25 @@ CPU 0), for each language:
   outputs), so the measurements on the board compare the languages, not two algorithms;
 - Cortex-M4 build (`thumbv7em-none-eabihf`): about 8 KiB of code, against 6 KiB for C
   (`libm` included).
+
+### Step 3: platform layers, first runs on the board
+
+- `ons-engine-c` and `ons-engine-rs` (recipes in meta-opennetsound, `recipes-test`), the
+  same threads, options and report; both call libasound the same way (alsa-sys on the
+  Rust side). Stripped binaries: 26 KiB in C, 302 KiB in Rust (standard library linked
+  statically);
+- `ons-streamgen` on the computer sends the streams and checks the ones sent back;
+- on PREEMPT_RT the receive path of the network driver runs in its interrupt threads
+  (`SCHED_FIFO` 50): the network thread must stay below them (40 by default), above them it
+  starves the reception;
+- **CPU 0 cannot carry 8 + 8 streams of 250 µs packets** (64,000 packets/s): about 21,000
+  packets/s sent at most, and the reception alone saturates it (datagrams dropped by the
+  kernel). With 1 ms packets (16,000 packets/s, the AES67 default) nothing is lost; the
+  load of the core per sample is the same, so the comparison uses 1 ms packets. Batched
+  reception (one socket, `recvmmsg`) is left for `onsd`;
+- **at 4 × 4 the platform costs most of CPU 1**: with no stream at all the audio thread
+  already uses 73 % of it (three ALSA calls every 83 µs). With 8 + 8 streams and the full
+  matrix it reaches 95 to 98 %, with a few late periods every 10 s, in both languages. At
+  16 × 2 the same load takes about 50 % of CPU 1;
+- time of the core alone per period, 8 + 8 streams, full matrix, 10 s runs (means): 4 × 4,
+  34 µs in C and 37 µs in Rust; 16 × 2, 103 µs in C and 115 µs in Rust.
