@@ -23,7 +23,10 @@ c/
 │   └── engine.c   one period: capture, received streams, matrix, playback, sent streams
 ├── tests/         host tests and simulation (clock drift, jitter, loss, reordering, stalls)
 └── Makefile       make test, make m4 (Cortex-M4 build of the core)
-rust/              the same core in Rust (no_std), to come
+rust/
+├── core/          the same core in Rust (no_std, crate ons-core), translated from the C one
+│   └── tests/     the same host tests
+Makefile           make test, make compare (both cores give the same samples), make m4
 docs/              design of the prototype
 ```
 
@@ -34,9 +37,10 @@ resampler instead of the period of a DAC timer, since the audio clock of the boa
 
 ## Usage
 
-    cd c
-    make test      # host tests
-    make m4        # compile the core for the Cortex-M4 (arm-none-eabi-gcc)
+    make test      # host tests of both cores
+    make compare   # check that the C and Rust cores compute exactly the same samples
+    make m4        # build both cores for the Cortex-M4 (arm-none-eabi-gcc,
+                   # rust target thumbv7em-none-eabihf)
 
 ## License
 

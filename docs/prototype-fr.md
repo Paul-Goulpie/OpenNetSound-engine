@@ -47,8 +47,8 @@ le CPU 0), pour chaque langage :
 
 ## Étapes
 
-1. Cœur temps réel en C et ses tests sur PC (fait : voir plus bas).
-2. Le même cœur en Rust, les mêmes tests.
+1. Cœur temps réel en C et ses tests sur PC (fait).
+2. Le même cœur en Rust, les mêmes tests (fait).
 3. Couches plate-forme (ALSA, sockets, threads) dans les deux langages, recettes Yocto, un
    générateur de flux sur l'ordinateur.
 4. Mesures sur la carte, choix, décision dans l'ADR-0002.
@@ -66,3 +66,14 @@ le CPU 0), pour chaque langage :
   sans aucun écart ;
 - compilation pour le Cortex-M4 (`arm-none-eabi-gcc`, FPU simple précision) : environ 6 Kio
   de code.
+
+### Étape 2 : cœur Rust
+
+- crate `ons-core`, `no_std`, sans allocation, sans `unsafe` sauf dans la file sans verrou ;
+  seule dépendance : `libm` (calcul en simple précision sans la bibliothèque standard) ;
+- les mêmes tests, avec la même suite pseudo-aléatoire : les deux cœurs donnent **exactement
+  les mêmes échantillons** dans chaque scénario et dans le test de l'engine (`make compare` :
+  mêmes empreintes des sorties), donc les mesures sur la carte comparent les langages, pas
+  deux algorithmes ;
+- compilation pour le Cortex-M4 (`thumbv7em-none-eabihf`) : environ 8 Kio de code, contre
+  6 Kio pour le C (`libm` compris).

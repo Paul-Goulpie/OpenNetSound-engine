@@ -23,7 +23,10 @@ c/
 │   └── engine.c   une période : capture, flux reçus, matrice, lecture, flux envoyés
 ├── tests/         tests et simulation sur PC (dérive d'horloge, gigue, pertes, réordonnancement, coupures)
 └── Makefile       make test, make m4 (compilation du cœur pour le Cortex-M4)
-rust/              le même cœur en Rust (no_std), à venir
+rust/
+├── core/          le même cœur en Rust (no_std, crate ons-core), traduit de celui en C
+│   └── tests/     les mêmes tests sur PC
+Makefile           make test, make compare (les deux cœurs donnent les mêmes échantillons), make m4
 docs/              conception du prototype
 ```
 
@@ -34,9 +37,10 @@ carte est fixe (ADR-0003).
 
 ## Utilisation
 
-    cd c
-    make test      # tests sur PC
-    make m4        # compile le cœur pour le Cortex-M4 (arm-none-eabi-gcc)
+    make test      # tests sur PC des deux cœurs
+    make compare   # vérifie que les cœurs C et Rust calculent exactement les mêmes échantillons
+    make m4        # compile les deux cœurs pour le Cortex-M4 (arm-none-eabi-gcc,
+                   # cible Rust thumbv7em-none-eabihf)
 
 ## Licence
 

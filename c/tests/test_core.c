@@ -32,10 +32,43 @@ static int failures;
         }                                                 \
     } while (0)
 
+/* Same pseudo-random sequence as the Rust tests (xorshift32) */
+static uint32_t rnd_state = 1;
+
+static void rnd_seed(uint32_t seed)
+{
+    rnd_state = seed;
+}
+
 static double rnd(void)
 {
-    return (double)rand() / ((double)RAND_MAX + 1.0);
+    rnd_state ^= rnd_state << 13;
+    rnd_state ^= rnd_state >> 17;
+    rnd_state ^= rnd_state << 5;
+    return (double)rnd_state / 4294967296.0;
 }
+
+/*
+ * Checksum (FNV-1a) of the outputs: the Rust tests print the same one when
+ * their core computes exactly the same samples.
+ */
+static uint32_t fnv(uint32_t h, uint32_t v)
+{
+    for (int i = 0; i < 4; i++) {
+        h ^= (v >> (8 * i)) & 0xFFu;
+        h *= 16777619u;
+    }
+    return h;
+}
+
+static uint32_t float_bits(float f)
+{
+    uint32_t u;
+    memcpy(&u, &f, sizeof(u));
+    return u;
+}
+
+#define FNV_START 2166136261u
 
 /* Test signal of the sender: sine at 'hz', -6 dBFS, sample k of its clock */
 static double tone(double hz, uint32_t k)
@@ -165,7 +198,7 @@ static void run(const scenario_t *s)
     static dgram_t q[MAXQ];
     uint32_t qh = 0, qt = 0;
 
-    srand(1);
+    rnd_seed(1);
     jb_init(&jb, &store, (uint32_t)FS, PERIOD, s->bytes);
     jb_set_out_delay(&jb, 1);
     jb_set_latency(&jb, s->latency, PERIOD);
@@ -182,6 +215,7 @@ static void run(const scenario_t *s)
     uint32_t k = 0, mid_concealed = 0;
     bool restarted = false, mid = false;
     float out[PERIOD];
+    uint32_t sum = FNV_START;
 
     while (t < s->seconds) {
         /* packets produced up to the start of this period */
@@ -231,6 +265,7 @@ static void run(const scenario_t *s)
         uint32_t rd = asrc_run(&a, jb.ring, JB_MASK, jb.ppm, out, PERIOD);
         jb_tick(&jb, rd);
         for (uint32_t i = 0; i < PERIOD; i++) {
+            sum = fnv(sum, float_bits(out[i]));
             double step = fabs((double)out[i] - prev);
             prev = out[i];
             if (mid && step > max_step) {
@@ -259,6 +294,7 @@ static void run(const scenario_t *s)
            (double)snap.margin_f, (double)snap.target, st->lost, st->late, st->reordered,
            st->concealed, late_concealed, st->resyncs, jb_resync_name(snap.resync_last),
            max_step);
+    printf("  %-20s checksum %08x\n", s->name, fnv(sum, float_bits(jb.ppm)));
     CHECK(st->underruns == 0, "underruns %u", st->underruns);
     CHECK(fabs(snap.ppm - s->ppm) < 10.0, "ppm %.2f, sender %.2f", (double)snap.ppm, s->ppm);
     if (s->clean) {
@@ -289,6 +325,7 @@ static void test_jitter_buffer(void)
 /* --- engine ------------------------------------------------------------- */
 
 typedef struct {
+    uint32_t sum;
     uint32_t packets;
     uint32_t ts_next;
     uint32_t sample;      /* capture sample expected next */
@@ -305,6 +342,9 @@ static void on_send(void *ctx, uint32_t tx, const uint8_t *packet, uint32_t len)
 {
     sent_t *s = ctx;
     rtp_packet_t p;
+    for (uint32_t i = 0; i < len; i++) {
+        s->sum = fnv(s->sum, packet[i]);
+    }
     if (tx != 0 || !rtp_parse(packet, len, &p)) {
         s->mismatches++;
         return;
@@ -327,7 +367,8 @@ static void test_engine(void)
     printf("engine\n");
     static engine_t e;
     static jb_store_t store;
-    sent_t sent = { 0 };
+    sent_t sent = { .sum = FNV_START };
+    uint32_t sum = FNV_START;
     const uint32_t hw = 8;
     CHECK(engine_init(&e, (uint32_t)FS, PERIOD, hw, on_send, &sent), "init");
     CHECK(engine_rx_open(&e, 0, &store, 3, 48, 16), "rx open");
@@ -358,6 +399,7 @@ static void test_engine(void)
         engine_process(&e, capture, playback);
         for (uint32_t f = 0; f < PERIOD; f++) {
             uint32_t n = period * PERIOD + f;
+            sum = fnv(sum, (uint32_t)playback[f * hw]);
             double v = (double)playback[f * hw] / 2147483648.0;
             history[n] = (float)v;
             peak = fmax(peak, fabs(v));
@@ -386,6 +428,7 @@ static void test_engine(void)
     printf("  playback: peak %.3f, lag %d samples, SNR %.1f dB, ppm %+.2f; "
            "sent: %u packets, %u mismatches\n",
            peak, lag, 10.0 * log10(sig / err), (double)snap.ppm, sent.packets, sent.mismatches);
+    printf("  engine               checksum %08x %08x\n", sum, sent.sum);
     CHECK(fabs(peak - 0.5) < 0.01, "peak %.3f", peak);
     CHECK(10.0 * log10(sig / err) > 60.0, "SNR");
     CHECK(sent.packets == 48000u / 12u, "packets %u", sent.packets);

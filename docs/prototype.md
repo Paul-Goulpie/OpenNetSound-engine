@@ -48,8 +48,8 @@ CPU 0), for each language:
 
 ## Steps
 
-1. Real-time core in C and its host tests (done: see below).
-2. The same core in Rust, the same tests.
+1. Real-time core in C and its host tests (done).
+2. The same core in Rust, the same tests (done).
 3. Platform layers (ALSA, sockets, threads) in both languages, Yocto recipes, a stream
    generator on the computer.
 4. Measurements on the board, choice, decision in ADR-0002.
@@ -65,3 +65,13 @@ CPU 0), for each language:
 - engine: received stream played with an SNR of 140 dB, 4000 packets sent from the capture
   without any difference;
 - Cortex-M4 build (`arm-none-eabi-gcc`, single precision FPU): about 6 KiB of code.
+
+### Step 2: Rust core
+
+- crate `ons-core`, `no_std`, no allocation, no `unsafe` but in the lock-free queue; the
+  only dependency is `libm` (single precision math without the standard library);
+- the same tests, with the same pseudo-random sequence: both cores give **exactly the same
+  samples** in every scenario and in the engine test (`make compare`: same checksums of the
+  outputs), so the measurements on the board compare the languages, not two algorithms;
+- Cortex-M4 build (`thumbv7em-none-eabihf`): about 8 KiB of code, against 6 KiB for C
+  (`libm` included).
