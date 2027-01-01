@@ -23,13 +23,15 @@ c/
 │   └── engine.c   one period: capture, received streams, matrix, playback, sent streams
 ├── tests/         host tests and simulation (clock drift, jitter, loss, reordering, stalls)
 ├── linux/         platform layer: program ons-engine-c (ALSA, UDP, threads, measurements)
-└── Makefile       make test, make engine, make m4 (Cortex-M4 build of the core)
+├── bench/         bench_core: cost of each stage of the core, run on the board
+└── Makefile       make test, make engine, make bench, make m4 (Cortex-M4 build of the core)
 rust/
 ├── core/          the same core in Rust (no_std, crate ons-core), translated from the C one
 │   └── tests/     the same host tests
 ├── linux/         the same platform layer: program ons-engine-rs (libasound through alsa-sys)
 Makefile           make test, make compare (both cores give the same samples), make m4
-tools/             ons-streamgen: RTP streams to the board and back, run on the computer
+tools/             ons-streamgen: RTP streams to the board and back, run on the computer;
+                   ons-prof: sampling profile of a CPU of the board (perf_event_open)
 docs/              design of the prototype
 ```
 

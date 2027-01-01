@@ -23,13 +23,15 @@ c/
 │   └── engine.c   une période : capture, flux reçus, matrice, lecture, flux envoyés
 ├── tests/         tests et simulation sur PC (dérive d'horloge, gigue, pertes, réordonnancement, coupures)
 ├── linux/         couche plate-forme : programme ons-engine-c (ALSA, UDP, threads, mesures)
-└── Makefile       make test, make engine, make m4 (compilation du cœur pour le Cortex-M4)
+├── bench/         bench_core : coût de chaque étape du cœur, lancé sur la carte
+└── Makefile       make test, make engine, make bench, make m4 (compilation du cœur pour le Cortex-M4)
 rust/
 ├── core/          le même cœur en Rust (no_std, crate ons-core), traduit de celui en C
 │   └── tests/     les mêmes tests sur PC
 ├── linux/         la même couche plate-forme : programme ons-engine-rs (libasound via alsa-sys)
 Makefile           make test, make compare (les deux cœurs donnent les mêmes échantillons), make m4
-tools/             ons-streamgen : flux RTP vers la carte et retour, lancé sur le PC
+tools/             ons-streamgen : flux RTP vers la carte et retour, lancé sur le PC ;
+                   ons-prof : profil par échantillonnage d'un CPU de la carte (perf_event_open)
 docs/              conception du prototype
 ```
 
