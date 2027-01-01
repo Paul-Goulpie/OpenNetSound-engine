@@ -93,36 +93,55 @@ static int32_t tone_sample(jb_t *jb)
  */
 static void finalize(jb_t *jb, uint32_t end)
 {
-    while ((int32_t)(end - jb->walk) > 0) {
-        uint32_t pos = jb->walk++;
-        uint8_t *cell = &jb->cell[pos & JB_MASK];
-
-        if (jb->tone_inc != 0u) {
+    if (jb->tone_inc != 0u) {
+        while ((int32_t)(end - jb->walk) > 0) {
+            uint32_t pos = jb->walk++;
             jb->last = tone_sample(jb);
             ring_put(jb, pos, jb->last);
             jb->ramp = 0;
-            *cell = CELL_REAL;
-        } else if (CELL_KIND(*cell) == CELL_REAL || CELL_KIND(*cell) == CELL_SYNTH) {
-            int32_t v = jb->pcm[pos & JB_MASK];
-            if (jb->ramp != 0u) {
-                jb->fade = decay(jb->fade);
-                v = jb->fade + (int32_t)(((int64_t)v - jb->fade) *
-                                         (int32_t)(JB_RAMP + 1u - jb->ramp) /
-                                         (int32_t)(JB_RAMP + 1u));
-                jb->ramp--;
+            jb->cell[pos & JB_MASK] = CELL_REAL;
+        }
+        return;
+    }
+
+    /* The state in locals: the stores through uint8_t pointers would make the
+       compiler read jb again at every sample */
+    int32_t *const       ring = jb->ring;
+    const int32_t *const pcm  = jb->pcm;
+    uint8_t *const       cell = jb->cell;
+    uint32_t walk = jb->walk;
+    int32_t  last = jb->last;
+    int32_t  fade = jb->fade;
+    uint32_t ramp = jb->ramp;
+
+    while ((int32_t)(end - walk) > 0) {
+        const uint32_t at = walk++ & JB_MASK;
+        const uint32_t kind = CELL_KIND(cell[at]);
+
+        if (kind == CELL_REAL || kind == CELL_SYNTH) {
+            int32_t v = pcm[at];
+            if (ramp != 0u) {
+                fade = decay(fade);
+                v = fade + (int32_t)(((int64_t)v - fade) * (int32_t)(JB_RAMP + 1u - ramp) /
+                                     (int32_t)(JB_RAMP + 1u));
+                ramp--;
             }
-            ring_put(jb, pos, v);
-            jb->last = v;
-            *cell = (uint8_t)(CELL_KIND(*cell) == CELL_REAL ? CELL_REAL | (jb->ramp << 2)
-                                                            : CELL_SYNTH | (RAMP_SYNTH << 2));
+            ring[at] = v;
+            last = v;
+            cell[at] = (uint8_t)(kind == CELL_REAL ? CELL_REAL | (ramp << 2)
+                                                   : CELL_SYNTH | (RAMP_SYNTH << 2));
         } else {
-            jb->last = decay(jb->last);
-            jb->fade = jb->last;
-            jb->ramp = JB_RAMP;
-            ring_put(jb, pos, jb->last);
-            *cell = (uint8_t)(CELL_FILL | (JB_RAMP << 2));
+            last = decay(last);
+            fade = last;
+            ramp = JB_RAMP;
+            ring[at] = last;
+            cell[at] = (uint8_t)(CELL_FILL | (JB_RAMP << 2));
         }
     }
+    jb->walk = walk;
+    jb->last = last;
+    jb->fade = fade;
+    jb->ramp = ramp;
 }
 
 /* Finalize again from 'pos' because its content changed. */
@@ -141,21 +160,27 @@ static void rewind_to(jb_t *jb, uint32_t pos)
 
 static void release_played(jb_t *jb, uint32_t rd)
 {
-    for (; (int32_t)(rd - jb->released) > 0; jb->released++) {
-        uint8_t *cell = &jb->cell[jb->released & JB_MASK];
-        bool fill = CELL_KIND(*cell) != CELL_REAL;
+    uint8_t *const cell = jb->cell;
+    uint32_t released = jb->released;
+    bool     last_fill = jb->last_released_fill;
+
+    for (; (int32_t)(rd - released) > 0; released++) {
+        const uint32_t at = released & JB_MASK;
+        bool fill = CELL_KIND(cell[at]) != CELL_REAL;
         if (!fill) {
             jb->primed = true;
         } else if (jb->active && jb->primed) {
             jb->stats.concealed++;
-            if (!jb->last_released_fill) {
+            if (!last_fill) {
                 jb->stats.gaps++;
             }
         }
-        jb->last_released_fill = fill;
+        last_fill = fill;
         /* Keep the fade-in count: rewind_to() may look at the cell before. */
-        *cell = (uint8_t)(*cell & ~3u);
+        cell[at] = (uint8_t)(cell[at] & ~3u);
     }
+    jb->released = released;
+    jb->last_released_fill = last_fill;
 }
 
 /*

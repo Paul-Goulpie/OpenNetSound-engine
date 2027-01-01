@@ -4,6 +4,7 @@
 #
 #   make test    build and run the host tests of the real-time core
 #   make engine  build the Linux program ons-engine-c (ALSA, sockets, threads)
+#   make bench   build bench_core, the cost of each stage of the core (run it on the target)
 #   make m4      compile the real-time core for the Cortex-M4 (arm-none-eabi-gcc)
 #   make clean
 
@@ -22,7 +23,7 @@ M4_CC     ?= arm-none-eabi-gcc
 M4_CFLAGS := -std=c11 -O2 -mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard \
              -ffreestanding -fsingle-precision-constant -Wall -Wextra -Wdouble-promotion -Icore
 
-.PHONY: all test engine m4 clean
+.PHONY: all test engine bench m4 clean
 
 all: test engine
 
@@ -31,6 +32,12 @@ $(BUILD)/ons-engine-c: linux/main.c $(CORE_SRC) $(CORE_HDR)
 	$(CC) $(PLATFORM_CFLAGS) $(LDFLAGS) -o $@ linux/main.c $(CORE_SRC) -lasound -lpthread $(LDLIBS)
 
 engine: $(BUILD)/ons-engine-c
+
+$(BUILD)/bench_core: bench/bench_core.c $(CORE_SRC) $(CORE_HDR)
+	@mkdir -p $(BUILD)
+	$(CC) $(PLATFORM_CFLAGS) $(LDFLAGS) -o $@ bench/bench_core.c $(CORE_SRC) $(LDLIBS)
+
+bench: $(BUILD)/bench_core
 
 $(BUILD)/test_core: tests/test_core.c $(CORE_SRC) $(CORE_HDR)
 	@mkdir -p $(BUILD)
