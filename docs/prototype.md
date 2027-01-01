@@ -128,3 +128,50 @@ to three in every run, in both languages).
 - **the Rust core costs about 11 % more than the C one** (114.5 against 102.4 µs per
   16 × 2 period, 5 points of CPU 1), with longer tails (max 269 against 215 µs); the
   wakeup jitter is the same, it belongs to the platform.
+
+### After the decision: optimised C core, shorter periods
+
+ADR-0002 chose C and 16 × 2. The C core was then optimised, same outputs to the bit:
+the matrix sums the inputs of an output in registers, four frames a NEON instruction;
+the jitter buffer keeps its state in locals in its loops per sample. `bench_core`
+(`make bench`, run on the board) times the core without ALSA nor sockets: 85 to 45 µs
+a 16-frame period with 8 + 8 streams and a full matrix, 28.6 to 18.2 µs at 4 frames.
+The resampler stays at about 77 cycles a sample, limited by the throughput of the VFP of
+the Cortex-A7; only NEON would lower it.
+
+Same protocol as step 4, C only, optimised core:
+
+| Periods | Load | CPU 1 | Core, mean / 99.99 % / max | Wakeup, 99.99 % / max | Late periods |
+|---|---|---|---|---|---|
+| 16 × 2 | rest | 35.7 % | 61.9 / 112 / 130 µs | 114 / 182 µs | 0 |
+| 16 × 2 | NAND | 39.0 % | 66.0 / 143 / 169 µs | 148 / 250 µs | 2 |
+| 12 × 2 | rest | 43.1 % | 51.5 / 104 / 138 µs | 96 / 164 µs | 1 |
+| 12 × 2 | NAND | 46.0 % | 54.2 / 124 / 159 µs | 128 / 230 µs | 47 |
+| 10 × 2 | rest | 50.2 % | 49.3 / 104 / 160 µs | 100 / 158 µs | 78 |
+| 10 × 2 | NAND | 53.3 % | 51.2 / 122 / 192 µs | 109 / 243 µs | 278 |
+
+- the CPU time is no longer the limit: 16 × 2 drops from 48-51 % to 36-39 % of CPU 1,
+  10 × 2 stays near half of it;
+- **12 × 2 and 10 × 2 miss their deadline** (about 8 and 6 frames after the SAI FIFO,
+  167 and 125 µs): wakeup, ALSA calls and core together exceed it. Handing at most 2
+  received packets to the core a period, to spread the bursts of the 1 ms packets, does
+  not help (316 late periods at 10 × 2 under NAND writes);
+- 16 × 2 keeps a margin, but not a wide one: 2 late periods in 10 min under NAND writes,
+  wakeups up to 250 µs, its deadline.
+
+Where the rest of the time goes, per period: 5 ioctls (`READI`, `WRITEI`, and 3
+`SYNC_PTR`, since the kernel does not let alsa-lib map the status and control of the
+PCM on 32-bit ARM), about 5 µs each, about 50 µs a period whatever its size. Every
+system call also pays the context tracking of `nohz_full` on CPU 1, and `clock_gettime`
+is a system call of 1 µs: the kernel uses the physical counter of the architected timer,
+and the 32-bit ARM vDSO only reads the virtual one.
+
+The wakeups of several milliseconds appear only at 4 × 4, about once a minute, 20 to
+34 ms long, the two streams stopped together. RT throttling and the fair server (50 ms a
+second for normal tasks on CPU 1) are ruled out: a budget of 5 ms leaves a wakeup of
+19.7 ms. The lengths, 2 to 3 jiffies at `HZ=100`, point at the jiffies check of the
+ALSA pointer update with a buffer of 333 µs; the kernel has no ftrace to confirm it.
+
+`tools/ons-prof.c` samples what runs on a CPU through `perf_event_open`, for a board
+without the perf tool; on the i.MX7D, the PMU interrupt only goes to CPU 0, and CPU 1 is
+sampled by the kernel clock.

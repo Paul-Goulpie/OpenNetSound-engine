@@ -131,3 +131,51 @@ sont comptées à part : une à trois par essai, dans les deux langages).
 - **le cœur Rust coûte environ 11 % de plus que le C** (114,5 contre 102,4 µs par période
   16 × 2, 5 points de CPU 1), avec des queues plus longues (max 269 contre 215 µs) ; la gigue
   de réveil est la même, elle tient à la plate-forme.
+
+### Après la décision : cœur C optimisé, périodes plus courtes
+
+L'ADR-0002 a retenu le C et 16 × 2. Le cœur C a ensuite été optimisé, avec des sorties
+identiques au bit près : la matrice somme les entrées d'une sortie en registres, quatre
+trames par instruction NEON ; le tampon de gigue garde son état en variables locales dans
+ses boucles par échantillon. `bench_core` (`make bench`, à lancer sur la carte) mesure le
+cœur sans ALSA ni sockets : 85 à 45 µs par période de 16 trames avec 8 + 8 flux et une
+matrice pleine, 28,6 à 18,2 µs à 4 trames. Le rééchantillonneur reste à environ 77 cycles
+par échantillon, limité par le débit du VFP du Cortex-A7 ; seul NEON le ferait baisser.
+
+Même protocole qu'à l'étape 4, C seulement, cœur optimisé :
+
+| Périodes | Charge | CPU 1 | Cœur, moyenne / 99,99 % / max | Réveil, 99,99 % / max | Périodes en retard |
+|---|---|---|---|---|---|
+| 16 × 2 | repos | 35,7 % | 61,9 / 112 / 130 µs | 114 / 182 µs | 0 |
+| 16 × 2 | NAND | 39,0 % | 66,0 / 143 / 169 µs | 148 / 250 µs | 2 |
+| 12 × 2 | repos | 43,1 % | 51,5 / 104 / 138 µs | 96 / 164 µs | 1 |
+| 12 × 2 | NAND | 46,0 % | 54,2 / 124 / 159 µs | 128 / 230 µs | 47 |
+| 10 × 2 | repos | 50,2 % | 49,3 / 104 / 160 µs | 100 / 158 µs | 78 |
+| 10 × 2 | NAND | 53,3 % | 51,2 / 122 / 192 µs | 109 / 243 µs | 278 |
+
+- le temps CPU n'est plus la limite : 16 × 2 passe de 48-51 % à 36-39 % du CPU 1, 10 × 2
+  reste vers la moitié ;
+- **12 × 2 et 10 × 2 manquent leur échéance** (environ 8 et 6 trames après la FIFO du SAI,
+  167 et 125 µs) : réveil, appels ALSA et cœur ensemble la dépassent. Ne donner au cœur
+  que 2 paquets reçus au plus par période, pour étaler les rafales des paquets de 1 ms,
+  n'aide pas (316 périodes en retard en 10 × 2 sous écritures NAND) ;
+- 16 × 2 garde une marge, mais pas large : 2 périodes en retard en 10 min sous écritures
+  NAND, réveils jusqu'à 250 µs, son échéance.
+
+Où passe le reste du temps, par période : 5 ioctl (`READI`, `WRITEI` et 3 `SYNC_PTR`, car
+le noyau ne laisse pas alsa-lib mapper l'état et le contrôle du PCM sur ARM 32 bits),
+environ 5 µs chacun, soit environ 50 µs par période quelle que soit sa taille. Chaque
+appel système paie aussi le suivi de contexte de `nohz_full` sur le CPU 1, et
+`clock_gettime` est un appel système de 1 µs : le noyau utilise le compteur physique du
+timer de l'architecture, et le vDSO ARM 32 bits ne lit que le virtuel.
+
+Les réveils de plusieurs millisecondes n'apparaissent qu'en 4 × 4, environ une fois par
+minute, de 20 à 34 ms, les deux flux arrêtés ensemble. Le bridage temps réel et le fair
+server (50 ms par seconde pour les tâches normales sur le CPU 1) sont écartés : avec un
+budget de 5 ms, il reste un réveil de 19,7 ms. Les durées, 2 à 3 jiffies avec `HZ=100`,
+désignent le contrôle par jiffies de la mise à jour du pointeur ALSA avec un tampon de
+333 µs ; le noyau n'a pas ftrace pour le confirmer.
+
+`tools/ons-prof.c` échantillonne ce qui tourne sur un CPU par `perf_event_open`, pour une
+carte sans l'outil perf ; sur l'i.MX7D, l'interruption de la PMU ne va qu'au CPU 0, et le
+CPU 1 est échantillonné par l'horloge du noyau.
